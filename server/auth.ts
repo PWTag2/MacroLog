@@ -54,23 +54,25 @@ export async function checkLogin(db: Db, username: string, password: string): Pr
   return ok && rows[0] ? Number(rows[0].id) : undefined;
 }
 
-/** Slows down password guessing: ten wrong passwords for a name locks it for 15 minutes. */
-export class LoginLimiter {
-  private failures = new Map<string, { count: number; until: number }>();
+/** Changes a password and signs the account out everywhere. */
+export async function setPassword(db: Db, userId: number, password: string) {
+  await db.batch(
+    [
+      { sql: 'update users set password = ? where id = ?', args: [await hashPassword(password), userId] },
+      { sql: 'delete from sessions where user_id = ?', args: [userId] },
+    ],
+    'write',
+  );
+}
 
-  blocked(username: string): boolean {
-    const f = this.failures.get(username.toLowerCase());
-    return !!f && f.count >= 10 && f.until > Date.now();
-  }
-
-  fail(username: string) {
-    const now = Date.now();
-    for (const [k, v] of this.failures) if (v.until < now) this.failures.delete(k);
-    const count = (this.failures.get(username.toLowerCase())?.count ?? 0) + 1;
-    this.failures.set(username.toLowerCase(), { count, until: now + 15 * 60_000 });
-  }
-
-  clear(username: string) {
-    this.failures.delete(username.toLowerCase());
-  }
+/** Deletes an account and everything saved in it. */
+export async function deleteUser(db: Db, userId: number) {
+  const tables = ['sessions', 'entries', 'meals', 'custom_foods', 'recipes', 'goals'];
+  await db.batch(
+    [
+      ...tables.map((table) => ({ sql: `delete from ${table} where user_id = ?`, args: [userId] })),
+      { sql: 'delete from users where id = ?', args: [userId] },
+    ],
+    'write',
+  );
 }

@@ -1,0 +1,26 @@
+# Tells Render (https://render.com) how to run MacroLog online. The setup steps are in README.md.
+services:
+  - type: web
+    name: macrolog
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm ci && npm run build
+    startCommand: npx tsx server/index.ts
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOW_SIGNUPS
+        value: "true"
+      - key: CLIENT_IP_HEADER # set by Render's proxy, so visitors can't fake it
+        value: cf-connecting-ip
+      # Render asks for these three when you set the site up. They never go in this file.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_AUTH_TOKEN
+        sync: false
+      - key: FDC_API_KEY
+        sync: false

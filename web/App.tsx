@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isDay, today } from '../shared/dates.ts';
 import { api, useApi } from './api.ts';
+import { Account } from './Account.tsx';
 import { Foods } from './Foods.tsx';
 import { Goals } from './Goals.tsx';
 import { History } from './History.tsx';
@@ -61,7 +62,8 @@ function ThemeSwitch() {
 }
 
 function SignIn({ canSignUp, onDone }: { canSignUp: boolean; onDone: () => void }) {
-  const [creating, setCreating] = useState(canSignUp);
+  // Someone who has signed in on this device before most likely wants to sign in again.
+  const [creating, setCreating] = useState(canSignUp && !localStorage.getItem('signed-in'));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { busy, error, submit } = useAction();
@@ -73,13 +75,14 @@ function SignIn({ canSignUp, onDone }: { canSignUp: boolean; onDone: () => void 
         className="card stack"
         onSubmit={submit(async () => {
           await api('POST', creating ? '/signup' : '/login', { username, password });
+          localStorage.setItem('signed-in', 'yes');
           onDone();
         })}
       >
         <Field label="Username">
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required />
         </Field>
-        <Field label="Password" hint={creating ? 'At least 8 characters' : undefined}>
+        <Field label="Password" hint={creating ? 'At least 8 characters. Save it somewhere safe, because it can’t be reset by email.' : undefined}>
           <input
             type="password"
             value={password}
@@ -97,7 +100,21 @@ function SignIn({ canSignUp, onDone }: { canSignUp: boolean; onDone: () => void 
           </button>
         )}
       </form>
+      {creating && (
+        <p className="muted">
+          Other people here can’t see your log. Whoever runs this site can reach the data stored on it.
+        </p>
+      )}
+      <Credit />
     </main>
+  );
+}
+
+function Credit() {
+  return (
+    <small>
+      Food data: <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>
+    </small>
   );
 }
 
@@ -125,7 +142,7 @@ export function App() {
   const { username, canSignUp, autoBrands } = session.data;
   if (!username) return <SignIn canSignUp={canSignUp} onDone={reload} />;
 
-  const current = PAGES.find(([id]) => id === page)?.[0] ?? 'home';
+  const current = page === 'account' ? page : (PAGES.find(([id]) => id === page)?.[0] ?? 'home');
   return (
     <>
       <nav className="top">
@@ -153,7 +170,12 @@ export function App() {
         {current === 'history' && <History now={now} />}
         {current === 'goals' && <Goals now={now} />}
         {current === 'foods' && <Foods autoBrands={autoBrands} />}
+        {current === 'account' && <Account username={username} onDeleted={reload} />}
       </main>
+      <footer>
+        <Credit />
+        <a href="#/account" aria-current={current === 'account' ? 'page' : undefined}>Account</a>
+      </footer>
     </>
   );
 }
