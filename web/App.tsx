@@ -6,7 +6,7 @@ import { Goals } from './Goals.tsx';
 import { History } from './History.tsx';
 import { Home } from './Home.tsx';
 import { Log } from './Log.tsx';
-import { ErrorNote, Field, useAction } from './ui.tsx';
+import { ErrorNote, Field, MoonIcon, SunIcon, useAction } from './ui.tsx';
 
 interface Session {
   username?: string;
@@ -46,14 +46,16 @@ function ThemeSwitch() {
   return (
     <button
       type="button"
-      className="quiet"
+      className="quiet icon"
+      aria-label={`Switch to ${next} mode`}
+      title={`Switch to ${next} mode`}
       onClick={() => {
         document.documentElement.dataset.theme = next;
         localStorage.setItem('theme', next);
         setTheme(next);
       }}
     >
-      {next === 'dark' ? 'Dark' : 'Light'}
+      {next === 'dark' ? <MoonIcon /> : <SunIcon />}
     </button>
   );
 }
@@ -139,7 +141,7 @@ export function App() {
         </button>
       </nav>
       <main>
-        {current === 'home' && <Home now={now} />}
+        {current === 'home' && <Home now={now} username={username} />}
         {current === 'log' && (
           <Log
             day={isDay(param) ? param : now}

@@ -5,7 +5,7 @@ import { MAIN, NUTRIENT, format, sum, type Nutrients } from '../shared/nutrients
 import { api, type Entry, type Meal } from './api.ts';
 import { AmountFields, FoodPicker, preparation, previewOf, unitLabel } from './FoodPicker.tsx';
 import { mealName, Stats, useDay } from './Stats.tsx';
-import { Dialog, ErrorNote, Field, Macros, MoreNutrients, PlusIcon, plural, useAction } from './ui.tsx';
+import { DateInput, Dialog, ErrorNote, Field, Macros, MoreNutrients, PlusIcon, plural, useAction } from './ui.tsx';
 
 function EditEntry({ entry, meals, onDone, onClose }: {
   entry: Entry;
@@ -161,7 +161,7 @@ export function Log({ day, now, addingTo, autoBrands }: { day: string; now: stri
         <div className="actions">
           {day !== now && <button type="button" onClick={() => go(now)}>Today</button>}
           <button type="button" onClick={() => go(addDays(day, -1))}>Previous</button>
-          <input type="date" aria-label="Go to a date" value={day} onChange={(e) => e.target.value && go(e.target.value)} />
+          <DateInput aria-label="Go to a date" value={day} onChange={(d) => d && go(d)} />
           <button type="button" onClick={() => go(addDays(day, 1))}>Next</button>
         </div>
       </header>

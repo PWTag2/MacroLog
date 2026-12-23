@@ -83,6 +83,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.quiet { border-color: transparent; background: transparent; color: var(--muted); }
 button.quiet:hover { color: var(--ink); background: var(--hover); }
 button.danger { color: var(--off); }
+button.icon { padding: 0 0.6rem; }
+input[type='date'], input[type='date']::-webkit-calendar-picker-indicator { cursor: pointer; }
+input[type='date']:hover { background: var(--hover); }
 .plus { margin-right: 0.5rem; }
 .error { color: var(--off); font-weight: 570; }
 .note { background: var(--selected); padding: 0.5rem 0.75rem; border-radius: 6px; }
@@ -118,7 +121,7 @@ main { max-width: calc(760px + 2.5rem); margin: 0 auto; padding: 1.75rem 1.25rem
 .empty { text-align: center; padding: 2.5rem 0; }
 
 /* Home */
-.page-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.page-boxes { margin-top: 0.4rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 .page-box {
   color: var(--ink);
   text-decoration: none;
@@ -126,7 +129,13 @@ main { max-width: calc(760px + 2.5rem); margin: 0 auto; padding: 1.75rem 1.25rem
   border-color: color-mix(in srgb, var(--nutrient) 30%, var(--card));
 }
 .page-box:hover { background: color-mix(in srgb, var(--nutrient) 20%, var(--card)); }
-.page-box p:last-child { margin-top: 0.6rem; font-size: 0.8125rem; font-weight: 570; min-height: 1.2rem; }
+.page-box h2 { display: flex; justify-content: space-between; align-items: center; font-size: 1rem; }
+.page-box .chevron { opacity: 0.55; transition: translate 0.15s; }
+.page-box:hover .chevron { opacity: 1; translate: 3px; }
+.page-box dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.75rem; min-height: 2.9rem; }
+.page-box dt { font-size: 0.8125rem; color: color-mix(in srgb, var(--ink) 72%, var(--card)); }
+.page-box dd { font-size: 1.1rem; font-weight: 650; line-height: 1.35; }
+.page-box dd small { color: inherit; font-weight: 500; }
 .page-box .muted { color: color-mix(in srgb, var(--ink) 72%, var(--card)); }
 
 /* Numbers */

@@ -3,7 +3,7 @@ import { addDays, formatDay } from '../shared/dates.ts';
 import { goalFor, type Target } from '../shared/goals.ts';
 import { MAIN, NUTRIENT, NUTRIENTS, format, type NutrientKey } from '../shared/nutrients.ts';
 import { api, useApi, type Goal } from './api.ts';
-import { Choice, Dialog, ErrorNote, Field, NumberInput, useAction } from './ui.tsx';
+import { DateInput, Choice, Dialog, ErrorNote, Field, NumberInput, useAction } from './ui.tsx';
 
 type Row = { key: NutrientKey; amount: string; kind: Target['kind'] };
 
@@ -79,9 +79,9 @@ function GoalForm({ edit, now, onSaved, onCancel }: { edit?: Goal; now: string; 
         {unused.map((n) => <option key={n.key} value={n.key}>{n.label}</option>)}
       </select>
       <div className="row">
-        <Field label="Starts"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} required /></Field>
+        <Field label="Starts"><DateInput value={start} onChange={setStart} required /></Field>
         <Field label="Ends" hint="Leave blank to keep it going">
-          <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
+          <DateInput value={end} min={start} onChange={setEnd} />
         </Field>
         <Field label="On target within (%)" hint="How far past a target still counts">
           <NumberInput value={tolerance} onChange={setTolerance} required />

@@ -81,6 +81,29 @@ export function NumberInput({ value, onChange, ...rest }: {
   );
 }
 
+/** A date box that opens the calendar wherever it's clicked. Dates can still be typed. */
+export function DateInput({ value, onChange, ...rest }: {
+  value: string;
+  onChange: (value: string) => void;
+  min?: string;
+  required?: boolean;
+  'aria-label'?: string;
+}) {
+  return (
+    <input
+      type="date"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onClick={(e) => {
+        // The browser's own calendar icon would otherwise handle the same click a second time.
+        e.preventDefault();
+        e.currentTarget.showPicker();
+      }}
+      {...rest}
+    />
+  );
+}
+
 export function Choice<T extends string>({ label, options, value, onChange }: {
   label: string;
   options: { value: T; label: string; disabled?: boolean }[];
@@ -159,5 +182,24 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 export const PlusIcon = () => (
   <svg className="plus" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
     <path d="M7 1v12M1 7h12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+
+export const SunIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+    <circle cx="9" cy="9" r="3.2" />
+    <path d="M9 1.5v1.6M9 14.9v1.6M1.5 9h1.6M14.9 9h1.6M3.7 3.7l1.1 1.1M13.2 13.2l1.1 1.1M3.7 14.3l1.1-1.1M13.2 4.8l1.1-1.1" />
+  </svg>
+);
+
+export const MoonIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+    <path d="M15.5 10.9A6.8 6.8 0 0 1 7.1 2.5a6.8 6.8 0 1 0 8.4 8.4z" />
+  </svg>
+);
+
+export const ChevronIcon = () => (
+  <svg className="chevron" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path d="M5 2.5 9.5 7 5 11.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
