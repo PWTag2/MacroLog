@@ -31,7 +31,7 @@ export function BarChart({ bars, nutrient, label }: { bars: Bar[]; nutrient: Nut
   const [width, setWidth] = useState(800);
   const [active, setActive] = useState<number>();
   useEffect(() => {
-    const observer = new ResizeObserver(([e]) => setWidth(e!.contentRect.width));
+    const observer = new ResizeObserver(([e]) => setWidth(Math.max(300, e!.contentRect.width)));
     observer.observe(box.current!);
     return () => observer.disconnect();
   }, []);

@@ -155,3 +155,9 @@ export function MoreNutrients({ columns, note }: {
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+export const PlusIcon = () => (
+  <svg className="plus" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path d="M7 1v12M1 7h12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);

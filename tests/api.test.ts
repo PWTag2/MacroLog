@@ -1,3 +1,7 @@
+import { createClient } from '@libsql/client';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { convert } from '../scripts/convert.ts';
 import { createApp } from '../server/app.ts';
@@ -51,6 +55,10 @@ beforeEach(async () => {
   });
 });
 
+type Call = ReturnType<typeof client>;
+const newMeal = async (call: Call, day = '2026-12-23', kind = 'meal'): Promise<number> =>
+  (await call('POST', '/meals', { day, kind })).body.id;
+
 async function signedIn(username = 'pat') {
   const call = client();
   expect((await call('POST', '/signup', { username, password: 'correct horse' })).status).toBe(200);
@@ -60,7 +68,7 @@ async function signedIn(username = 'pat') {
 describe('sign-in', () => {
   it('requires an account for everything else', async () => {
     const call = client();
-    for (const path of ['/entries?day=2026-12-23', '/search?q=egg', '/goals', '/recent']) {
+    for (const path of ['/meals?day=2026-12-23', '/search?q=egg', '/goals', '/recent']) {
       expect((await call('GET', path)).status).toBe(401);
     }
   });
@@ -104,6 +112,12 @@ describe('search', () => {
     expect((await call('GET', '/search?q=zebra')).body).toEqual([]);
   });
 
+  it('browses by type', async () => {
+    const call = await signedIn();
+    expect((await call('GET', '/browse/meat')).body.map((g: any) => g.name)).toEqual(['Chicken, broilers or fryers, breast, meat only']);
+    expect((await call('GET', '/browse/candy')).status).toBe(404);
+  });
+
   it('shows a corrected food once', async () => {
     const call = await signedIn();
     const fix = { name: 'Bananas', state: 'raw', servingName: 'banana', servingUnit: 'g', servingSize: 118, nutrients: { kcal: 100 }, replaces: 'usda:10' };
@@ -116,7 +130,7 @@ describe('search', () => {
 describe('packaged foods', () => {
   it('returns the exact label numbers and remembers them', async () => {
     const call = await signedIn();
-    const entry = { day: '2026-12-23', meal: 1, ref: 'brand:99', amount: 1, unit: 'p0' };
+    const entry = { mealId: await newMeal(call), ref: 'brand:99', amount: 1, unit: 'p0' };
     const { body } = await call('POST', '/entries', entry);
     expect(body.nutrients.kcal).toBeCloseTo(190, 8);
     expect(body.nutrients.protein).toBeCloseTo(7, 8);
@@ -143,40 +157,90 @@ describe('package label data', () => {
 });
 
 describe('log', () => {
-  const egg = { day: '2026-12-23', meal: 1, ref: 'usda:6', amount: 100, unit: 'g' };
+  const egg = { ref: 'usda:6', amount: 100, unit: 'g' };
+  const dayOf = async (call: Call, day = '2026-12-23') => (await call('GET', `/meals?day=${day}`)).body;
 
-  it('adds, edits, totals and deletes', async () => {
+  it('starts blank and numbers meals and snacks separately, in the order added', async () => {
     const call = await signedIn();
-    const { body: a } = await call('POST', '/entries', egg);
-    await call('POST', '/entries', { ...egg, meal: 0 });
-    await call('POST', '/entries', { ...egg, day: '2026-12-22' });
-    const { body: edited } = await call('PUT', `/entries/${a.id}`, { amount: 200, unit: 'g', meal: 2 });
-    expect(edited).toMatchObject({ meal: 2, nutrients: { kcal: 286 } });
-    expect((await call('GET', '/entries?day=2026-12-23')).body).toHaveLength(2);
+    expect(await dayOf(call)).toEqual([]);
+    for (const kind of ['meal', 'snack', 'meal']) await newMeal(call, '2026-12-23', kind);
+    const names = async () => (await dayOf(call)).map((m: any) => `${m.kind} ${m.number}`);
+    expect(await names()).toEqual(['meal 1', 'snack 1', 'meal 2']);
+    await call('DELETE', `/meals/${(await dayOf(call))[0].id}`);
+    expect(await names()).toEqual(['snack 1', 'meal 1']);
+    expect(await dayOf(call, '2026-12-24')).toEqual([]);
+  });
+
+  it('adds, edits, moves, totals and deletes', async () => {
+    const call = await signedIn();
+    const [meal, snack, yesterday] = [await newMeal(call), await newMeal(call, undefined, 'snack'), await newMeal(call, '2026-12-22')];
+    const { body: a } = await call('POST', '/entries', { ...egg, mealId: meal });
+    await call('POST', '/entries', { ...egg, mealId: snack });
+    await call('POST', '/entries', { ...egg, mealId: yesterday });
+    const { body: edited } = await call('PUT', `/entries/${a.id}`, { amount: 200, unit: 'g', mealId: snack });
+    expect(edited).toMatchObject({ mealId: snack, nutrients: { kcal: 286 } });
+    expect((await dayOf(call)).map((m: any) => m.entries.length)).toEqual([0, 2]);
     const totals = (await call('GET', '/totals?from=2026-12-01&to=2026-12-31')).body;
     expect(totals['2026-12-23'].kcal).toBeCloseTo(429);
     expect(totals['2026-12-22'].kcal).toBeCloseTo(143);
     await call('DELETE', `/entries/${a.id}`);
-    expect((await call('GET', '/entries?day=2026-12-23')).body).toHaveLength(1);
+    expect((await dayOf(call))[1].entries).toHaveLength(1);
     expect((await call('GET', '/recent')).body).toHaveLength(1);
+    await call('DELETE', `/meals/${snack}`);
+    expect((await call('GET', '/totals?from=2026-12-23&to=2026-12-23')).body).toEqual({});
   });
 
   it('rejects bad input with a readable message', async () => {
     const call = await signedIn();
-    expect(await call('POST', '/entries', { ...egg, amount: 0 })).toMatchObject({ status: 400 });
-    expect(await call('POST', '/entries', { ...egg, day: '2026-02-30' })).toMatchObject({ status: 400 });
-    expect(await call('POST', '/entries', { ...egg, unit: 'mile' })).toMatchObject({ status: 400 });
-    expect(await call('POST', '/entries', { ...egg, ref: 'usda:404' })).toMatchObject({ status: 404 });
+    const mealId = await newMeal(call);
+    expect(await call('POST', '/entries', { ...egg, mealId, amount: 0 })).toMatchObject({ status: 400 });
+    expect(await call('POST', '/entries', { ...egg, mealId, unit: 'mile' })).toMatchObject({ status: 400 });
+    expect(await call('POST', '/entries', { ...egg, mealId, ref: 'usda:404' })).toMatchObject({ status: 404 });
+    expect(await call('POST', '/entries', { ...egg, mealId: 999 })).toMatchObject({ status: 404 });
+    expect(await call('POST', '/meals', { day: '2026-02-30', kind: 'meal' })).toMatchObject({ status: 400 });
   });
 
   it("keeps each person's data apart", async () => {
     const pat = await signedIn('pat');
     const sam = await signedIn('sam');
-    const { body } = await pat('POST', '/entries', egg);
-    expect((await sam('GET', '/entries?day=2026-12-23')).body).toEqual([]);
-    expect((await sam('PUT', `/entries/${body.id}`, { amount: 1, unit: 'g', meal: 1 })).status).toBe(404);
+    const mealId = await newMeal(pat);
+    const { body } = await pat('POST', '/entries', { ...egg, mealId });
+    expect(await dayOf(sam)).toEqual([]);
+    expect((await sam('POST', '/entries', { ...egg, mealId })).status).toBe(404);
+    expect((await sam('PUT', `/entries/${body.id}`, { amount: 1, unit: 'g' })).status).toBe(404);
     await sam('DELETE', `/entries/${body.id}`);
-    expect((await pat('GET', '/entries?day=2026-12-23')).body).toHaveLength(1);
+    await sam('DELETE', `/meals/${mealId}`);
+    expect((await dayOf(pat))[0].entries).toHaveLength(1);
+  });
+});
+
+describe('upgrading a log from the first version', () => {
+  it('keeps every food in the right meal', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'macrolog-')), 'old.db');
+    const old = createClient({ url: `file:${file}` });
+    await old.executeMultiple(`
+      create table users (id integer primary key, username text not null unique collate nocase, password text not null);
+      insert into users values (1, 'pat', 'x'), (2, 'sam', 'x');
+      create table entries (id integer primary key, user_id integer not null references users(id), day text not null,
+        meal integer not null, food text not null, amount real not null, unit text not null, nutrients text not null);
+      insert into entries (user_id, day, meal, food, amount, unit, nutrients) values
+        (1, '2026-12-23', 0, 'yogurt', 1, 'g', '{}'), (1, '2026-12-23', 3, 'rice', 1, 'g', '{}'),
+        (1, '2026-12-23', 1, 'oats', 1, 'g', '{}'), (1, '2026-12-23', 3, 'beans', 1, 'g', '{}'),
+        (1, '2026-12-24', 2, 'egg', 1, 'g', '{}'), (2, '2026-12-23', 1, 'toast', 1, 'g', '{}');`);
+    old.close();
+    await (await openDb(`file:${file}`)).close();
+    const db = await openDb(`file:${file}`); // opening twice must not move things again
+    const { rows } = await db.execute(
+      `select m.user_id, m.day, m.kind, group_concat(e.food, ',') foods from meals m join entries e on e.meal_id = m.id
+       where e.user_id = m.user_id and e.day = m.day group by m.id order by m.id`,
+    );
+    expect(rows.map((r) => [r.user_id, r.day, r.kind, r.foods].join(' '))).toEqual([
+      '1 2026-12-23 meal oats',
+      '1 2026-12-23 meal rice,beans',
+      '1 2026-12-23 snack yogurt',
+      '1 2026-12-24 meal egg',
+      '2 2026-12-23 meal toast',
+    ]);
   });
 });
 
@@ -185,10 +249,10 @@ describe('recipes and custom foods', () => {
     const call = await signedIn();
     const recipe = { name: 'Plain rice', servings: 4, finishedWeight: 600, ingredients: [{ ref: 'usda:4', amount: 200, unitId: 'g' }] };
     const { body: saved } = await call('POST', '/recipes', recipe);
-    const log = { day: '2026-12-23', meal: 1, ref: `recipe:${saved.id}`, amount: 150, unit: 'g' };
+    const log = { mealId: await newMeal(call), ref: `recipe:${saved.id}`, amount: 150, unit: 'g' };
     expect((await call('POST', '/entries', log)).body.nutrients.kcal).toBeCloseTo(182.5);
     await call('PUT', `/recipes/${saved.id}`, { ...recipe, finishedWeight: 300 });
-    expect((await call('GET', '/entries?day=2026-12-23')).body[0].nutrients.kcal).toBeCloseTo(182.5);
+    expect((await call('GET', '/meals?day=2026-12-23')).body[0].entries[0].nutrients.kcal).toBeCloseTo(182.5);
     expect((await call('POST', '/entries', log)).body.nutrients.kcal).toBeCloseTo(365);
   });
 

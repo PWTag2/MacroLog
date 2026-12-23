@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { Food } from '../shared/food.ts';
+import type { FoodType } from '../shared/types.ts';
 import { groupKey } from '../shared/usda.ts';
 
 export interface Variant {
@@ -20,6 +21,7 @@ export interface Group {
 interface Indexed extends Group {
   words: string[];
   common: boolean;
+  type?: FoodType;
 }
 
 /** Drops plural endings so "eggs" finds "egg" and "berries" finds "berry". */
@@ -54,6 +56,8 @@ function plainness({ state, method = '' }: Variant): number {
   return ['raw', 'na', 'cooked', 'as_sold'].indexOf(state) * 10 + added;
 }
 
+const strip = ({ name, source, variants }: Indexed): Group => ({ name, source, variants });
+
 export class Library {
   private foods = new Map<string, Food>();
   private groups: Indexed[] = [];
@@ -65,7 +69,7 @@ export class Library {
       const key = groupKey(food.name);
       let group = groups.get(key);
       if (!group) {
-        group = { name: food.name, source: 'usda', variants: [], words: words(food.name), common: !!food.common };
+        group = { name: food.name, source: 'usda', variants: [], words: words(food.name), common: !!food.common, type: food.type };
         groups.set(key, group);
       }
       // The same preparation can appear in two USDA datasets. Foods are ordered best first, so keep the first.
@@ -93,6 +97,17 @@ export class Library {
     return this.foods.get(ref);
   }
 
+  /** Foods of one type: everyday ones first, then the plainest names. */
+  browse(type: FoodType, limit = 60): Group[] {
+    const rank = (g: Indexed) =>
+      g.common ? 0 : g.words.length + (UNUSUAL.test(g.name) || PROCESSED.test(g.name) ? 50 : 0);
+    return this.groups
+      .filter((g) => g.type === type)
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+      .slice(0, limit)
+      .map(strip);
+  }
+
   search(text: string, limit = 40): Group[] {
     const query = words(text);
     if (!query.length) return [];
@@ -110,7 +125,7 @@ export class Library {
       })
       .sort((a, b) => b.s - a.s)
       .slice(0, limit)
-      .map(({ g }) => ({ name: g.name, source: g.source, variants: g.variants }));
+      .map(({ g }) => strip(g));
   }
 }
 

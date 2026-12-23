@@ -12,6 +12,7 @@ import {
 } from '../shared/food.ts';
 import type { Goal } from '../shared/goals.ts';
 import { sum, type Nutrients } from '../shared/nutrients.ts';
+import { isFoodType } from '../shared/types.ts';
 import { checkLogin, endSession, hashPassword, LoginLimiter, SESSION_DAYS, sessionUser, startSession } from './auth.ts';
 import { Branded, FdcError } from './branded.ts';
 import type { Db } from './db.ts';
@@ -20,13 +21,19 @@ import * as check from './validate.ts';
 
 export interface Entry {
   id: number;
-  day: string;
-  /** 0 is snacks; 1 and up are numbered meals. */
-  meal: number;
+  mealId: number;
   food: Food;
   amount: number;
   unit: string;
   nutrients: Nutrients;
+}
+
+export interface Meal {
+  id: number;
+  kind: 'meal' | 'snack';
+  /** Meal 1, Meal 2, Snack 1... counted separately, in the order they were added that day. */
+  number: number;
+  entries: Entry[];
 }
 
 interface Options {
@@ -273,6 +280,12 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     ]);
   });
 
+  app.get('/browse/:type', async (c) => {
+    const type = c.req.param('type');
+    if (!isFoodType(type)) return missing('food type');
+    return c.json(applyCorrections(library.browse(type), await all<CustomFood>('custom_foods', c.get('user').id)));
+  });
+
   app.get('/search/brands', async (c) => {
     const query = c.req.query('q')?.trim().slice(0, 200);
     if (!query) return c.json([]);
@@ -296,34 +309,76 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
 
   const toEntry = (r: Record<string, unknown>): Entry => ({
     id: Number(r.id),
-    day: String(r.day),
-    meal: Number(r.meal),
+    mealId: Number(r.meal_id),
     food: JSON.parse(String(r.food)),
     amount: Number(r.amount),
     unit: String(r.unit),
     nutrients: JSON.parse(String(r.nutrients)),
   });
 
-  app.get('/entries', async (c) => {
+  const findMeal = async (userId: number, mealId: unknown) => {
     const { rows } = await db.execute({
-      sql: 'select * from entries where user_id = ? and day = ? order by id',
-      args: [c.get('user').id, check.day(c.req.query('day'))],
+      sql: 'select id, day from meals where user_id = ? and id = ?',
+      args: [userId, Number(mealId) || 0],
     });
-    return c.json(rows.map((r) => toEntry(r as never)));
+    return rows[0] ? { id: Number(rows[0].id), day: String(rows[0].day) } : missing('meal');
+  };
+
+  app.get('/meals', async (c) => {
+    const args = [c.get('user').id, check.day(c.req.query('day'))];
+    const [meals, entries] = await db.batch(
+      [
+        { sql: 'select id, kind from meals where user_id = ? and day = ? order by id', args },
+        { sql: 'select * from entries where user_id = ? and day = ? order by id', args },
+      ],
+      'read',
+    );
+    const list = entries!.rows.map((r) => toEntry(r as never));
+    const count = { meal: 0, snack: 0 };
+    return c.json(
+      meals!.rows.map((r): Meal => {
+        const kind = r.kind as Meal['kind'];
+        const id = Number(r.id);
+        return { id, kind, number: ++count[kind], entries: list.filter((e) => e.mealId === id) };
+      }),
+    );
+  });
+
+  app.post('/meals', async (c) => {
+    const { day, kind } = await body(c);
+    if (kind !== 'meal' && kind !== 'snack') check.bad('Choose a meal or a snack.');
+    const added = await db.execute({
+      sql: 'insert into meals (user_id, day, kind) values (?, ?, ?)',
+      args: [c.get('user').id, check.day(day), kind],
+    });
+    return c.json({ id: Number(added.lastInsertRowid) }, 201);
+  });
+
+  /** Removes a meal and everything logged in it. */
+  app.delete('/meals/:id', async (c) => {
+    const args = [c.get('user').id, id(c)];
+    await db.batch(
+      [
+        { sql: 'delete from entries where user_id = ? and meal_id = ?', args },
+        { sql: 'delete from meals where user_id = ? and id = ?', args },
+      ],
+      'write',
+    );
+    return c.json({});
   });
 
   app.post('/entries', async (c) => {
     const b = await body(c);
     const userId = c.get('user').id;
+    const meal = await findMeal(userId, b.mealId);
     const food = (await findFood(userId, b.ref)) ?? missing('food');
     const amount = check.positive(b.amount, 'an amount');
     const nutrients = measure(food, amount, b.unit);
-    const entry = { day: check.day(b.day), meal: check.meal(b.meal), food, amount, unit: String(b.unit), nutrients };
     const added = await db.execute({
-      sql: 'insert into entries (user_id, day, meal, food, amount, unit, nutrients) values (?, ?, ?, ?, ?, ?, ?)',
-      args: [userId, entry.day, entry.meal, JSON.stringify(food), amount, entry.unit, JSON.stringify(nutrients)],
+      sql: 'insert into entries (user_id, day, meal_id, food, amount, unit, nutrients) values (?, ?, ?, ?, ?, ?, ?)',
+      args: [userId, meal.day, meal.id, JSON.stringify(food), amount, String(b.unit), JSON.stringify(nutrients)],
     });
-    return c.json({ ...entry, id: Number(added.lastInsertRowid) }, 201);
+    return c.json({ id: Number(added.lastInsertRowid), mealId: meal.id, food, amount, unit: String(b.unit), nutrients }, 201);
   });
 
   app.put('/entries/:id', async (c) => {
@@ -331,14 +386,14 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     const userId = c.get('user').id;
     const { rows } = await db.execute({ sql: 'select * from entries where user_id = ? and id = ?', args: [userId, id(c)] });
     const entry = rows[0] ? toEntry(rows[0] as never) : missing('entry');
+    const meal = await findMeal(userId, b.mealId ?? entry.mealId);
     const amount = check.positive(b.amount, 'an amount');
     const nutrients = measure(entry.food, amount, b.unit);
-    const updated = { ...entry, amount, unit: String(b.unit), meal: check.meal(b.meal), nutrients };
     await db.execute({
-      sql: 'update entries set amount = ?, unit = ?, meal = ?, nutrients = ? where user_id = ? and id = ?',
-      args: [amount, updated.unit, updated.meal, JSON.stringify(nutrients), userId, entry.id],
+      sql: 'update entries set amount = ?, unit = ?, day = ?, meal_id = ?, nutrients = ? where user_id = ? and id = ?',
+      args: [amount, String(b.unit), meal.day, meal.id, JSON.stringify(nutrients), userId, entry.id],
     });
-    return c.json(updated);
+    return c.json({ ...entry, amount, unit: String(b.unit), mealId: meal.id, nutrients });
   });
 
   app.delete('/entries/:id', async (c) => {

@@ -1,11 +1,14 @@
 import { densityFrom, type Food, type Portion } from '../shared/food.ts';
 import { fromFdc } from '../shared/nutrients.ts';
+import { foodType } from '../shared/types.ts';
 import { parseDescription } from '../shared/usda.ts';
 
 export interface FdcFood {
   fdcId: number;
   description: string;
   foodCategory?: { description: string };
+  /** Survey foods use this instead of foodCategory. */
+  wweiaFoodCategory?: { wweiaFoodCategoryDescription: string };
   foodNutrients: { nutrient: { id: number; unitName: string }; amount?: number }[];
   foodPortions?: {
     amount?: number;
@@ -29,6 +32,7 @@ function toPortion(p: NonNullable<FdcFood['foodPortions']>[number]): Portion | u
 }
 
 export function convert(f: FdcFood): Food[] {
+  const category = f.foodCategory?.description ?? f.wweiaFoodCategory?.wweiaFoodCategoryDescription ?? '';
   const nutrients = fromFdc(
     f.foodNutrients.map((n) => ({ id: n.nutrient.id, unit: n.nutrient.unitName, value: n.amount })),
   );
@@ -42,7 +46,8 @@ export function convert(f: FdcFood): Food[] {
   return [
     {
       ref: `usda:${f.fdcId}`,
-      ...parseDescription(f.description, f.foodCategory?.description),
+      ...parseDescription(f.description, category),
+      type: foodType(category),
       basis: 'g',
       nutrients,
       portions,

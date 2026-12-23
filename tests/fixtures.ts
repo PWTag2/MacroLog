@@ -26,7 +26,7 @@ const food = (
 });
 
 export const USDA: FdcFood[] = [
-  food(1, 'Chicken, broilers or fryers, breast, meat only, raw', [120, 22.5, 0, 2.6], [['oz', 28.35]]),
+  food(1, 'Chicken, broilers or fryers, breast, meat only, raw', [120, 22.5, 0, 2.6], [['oz', 28.35]], 'Poultry Products'),
   food(2, 'Chicken, broilers or fryers, breast, meat only, cooked, roasted', [165, 31, 0, 3.6], [['cup, chopped or diced', 140]]),
   food(3, 'Chicken, broilers or fryers, breast, meat only, cooked, fried', [187, 33.4, 0.5, 4.7]),
   food(4, 'Rice, white, long-grain, regular, raw, enriched', [365, 7.1, 80, 0.7], [['cup', 185]], 'Cereal Grains and Pasta'),

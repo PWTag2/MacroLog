@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Entry } from '../server/app.ts';
+import type { Entry, Meal } from '../server/app.ts';
 import type { Group, Variant } from '../server/library.ts';
 import type { CustomFood, Food, Recipe } from '../shared/food.ts';
 import type { DayTotals, Goal } from '../shared/goals.ts';
 
-export type { CustomFood, DayTotals, Entry, Food, Goal, Group, Recipe, Variant };
+export type { CustomFood, DayTotals, Entry, Food, Goal, Group, Meal, Recipe, Variant };
 export type Saved<T> = T & { id: number };
 export type Recent = { food: Food; amount: number; unit: string };
 

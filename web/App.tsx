@@ -4,6 +4,7 @@ import { api, useApi } from './api.ts';
 import { Foods } from './Foods.tsx';
 import { Goals } from './Goals.tsx';
 import { History } from './History.tsx';
+import { Home } from './Home.tsx';
 import { Log } from './Log.tsx';
 import { ErrorNote, Field, useAction } from './ui.tsx';
 
@@ -52,7 +53,7 @@ function ThemeSwitch() {
         setTheme(next);
       }}
     >
-      {next === 'dark' ? 'Dark look' : 'Light look'}
+      {next === 'dark' ? 'Dark' : 'Light'}
     </button>
   );
 }
@@ -99,6 +100,7 @@ function SignIn({ canSignUp, onDone }: { canSignUp: boolean; onDone: () => void 
 }
 
 const PAGES = [
+  ['home', 'Home'],
   ['log', 'Log'],
   ['history', 'History'],
   ['goals', 'Goals'],
@@ -108,7 +110,7 @@ const PAGES = [
 export function App() {
   const session = useApi<Session>('/session');
   const now = useToday();
-  const [page = '', param] = useHash();
+  const [page = '', param, action, mealId] = useHash();
   const { reload } = session;
 
   useEffect(() => {
@@ -121,11 +123,11 @@ export function App() {
   const { username, canSignUp, autoBrands } = session.data;
   if (!username) return <SignIn canSignUp={canSignUp} onDone={reload} />;
 
-  const current = PAGES.find(([id]) => id === page)?.[0] ?? 'log';
+  const current = PAGES.find(([id]) => id === page)?.[0] ?? 'home';
   return (
     <>
       <nav className="top">
-        <a className="brand" href="#/log">MacroLog</a>
+        <a className="brand" href="#/home">MacroLog</a>
         <div className="links">
           {PAGES.map(([id, label]) => (
             <a key={id} href={`#/${id}`} aria-current={id === current ? 'page' : undefined}>{label}</a>
@@ -133,11 +135,19 @@ export function App() {
         </div>
         <ThemeSwitch />
         <button type="button" className="quiet" onClick={() => api('POST', '/logout', {}).then(reload)}>
-          Sign out {username}
+          Sign out
         </button>
       </nav>
       <main>
-        {current === 'log' && <Log day={isDay(param) ? param : now} now={now} autoBrands={autoBrands} />}
+        {current === 'home' && <Home now={now} />}
+        {current === 'log' && (
+          <Log
+            day={isDay(param) ? param : now}
+            now={now}
+            addingTo={action === 'add' ? Number(mealId) : undefined}
+            autoBrands={autoBrands}
+          />
+        )}
         {current === 'history' && <History now={now} />}
         {current === 'goals' && <Goals now={now} />}
         {current === 'foods' && <Foods autoBrands={autoBrands} />}

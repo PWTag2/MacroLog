@@ -4,7 +4,7 @@ import { evaluate, evaluateWeek, goalFor, onTarget, type Goal, type Result } fro
 import { MAIN, NUTRIENT, NUTRIENTS, format, scale, sum, type NutrientKey, type Nutrients } from '../shared/nutrients.ts';
 import { useApi, type DayTotals } from './api.ts';
 import { BarChart, type Bar } from './Chart.tsx';
-import { standing } from './Log.tsx';
+import { standing } from './Stats.tsx';
 import { Choice, ErrorNote, Field, MoreNutrients, plural } from './ui.tsx';
 
 const openDay = (day: string) => (location.hash = `#/log/${day}`);
@@ -37,7 +37,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   return (
     <section className="stat">
       <h3>{label}</h3>
-      <p className="big">{value}</p>
+      <p className="value">{value}</p>
       {note && <small>{note}</small>}
     </section>
   );
@@ -75,6 +75,42 @@ function RowsTable({ rows, first, caption }: { rows: TableRow[]; first: string; 
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+/** A month at a glance. Each day opens its log. */
+function Calendar({ days, totals, nutrient, now, verdict }: {
+  days: string[];
+  totals: DayTotals;
+  nutrient: NutrientKey;
+  now: string;
+  verdict: (day: string) => { results: Result[]; open: boolean } | undefined;
+}) {
+  const blanks = range(weekStart(days[0]!), addDays(days[0]!, -1));
+  return (
+    <section className="card">
+      <header><h2>Calendar</h2></header>
+      <div className="calendar">
+        {range(weekStart(now), addDays(weekStart(now), 6)).map((d) => <span key={d}>{formatDay(d, { weekday: 'short' })}</span>)}
+        {blanks.map((d) => <i key={d} />)}
+        {days.map((d) => {
+          const v = verdict(d);
+          const missed = v?.results.find((r) => !r.onTarget);
+          const status = d === now ? 'Today' : !v ? '' : !missed ? 'On target' : missed.target.kind === 'limit' ? 'Over' : 'Short';
+          return (
+            <a
+              key={d}
+              href={`#/log/${d}`}
+              data-tone={d === now ? 'now' : v && (missed ? 'off' : 'ok')}
+              aria-label={`${formatDay(d, { month: 'long', day: 'numeric' })}${totals[d] ? '' : ', nothing logged'}`}
+            >
+              <span>{Number(d.slice(8))}<small>{status}</small></span>
+              {totals[d] && <b>{format(totals[d][nutrient] ?? 0, nutrient)}</b>}
+            </a>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -193,7 +229,7 @@ export function History({ now }: { now: string }) {
                 </select>
               </Field>
             </header>
-            <div className="stats">
+            <div className="summary">
               <Stat label="Total" value={format(total[nutrient] ?? 0, nutrient) + unit} />
               {period !== 'day' && (
                 <Stat
@@ -212,6 +248,7 @@ export function History({ now }: { now: string }) {
             {period !== 'day' && <BarChart bars={bars} nutrient={nutrient} label={`${NUTRIENT[nutrient].label}, ${title(period, from, to)}`} />}
           </section>
 
+          {period === 'month' && <Calendar days={days} totals={totals} nutrient={nutrient} now={now} verdict={dayVerdict} />}
           <RowsTable rows={weekRows} first="Week" caption="Weekly goals" />
           {period === 'year' ? (
             <RowsTable

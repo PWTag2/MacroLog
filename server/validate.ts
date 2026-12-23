@@ -28,11 +28,6 @@ export function day(value: unknown): string {
   return value;
 }
 
-export function meal(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 50) bad('Choose a meal or snacks.');
-  return value;
-}
-
 const list = (value: unknown): value is Body => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export function customFood(body: Body): CustomFood {

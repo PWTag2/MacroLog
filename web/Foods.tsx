@@ -23,17 +23,19 @@ function RecipeForm({ edit, autoBrands, onSaved, onCancel }: {
   const perServing = scale(recipeTotal({ ingredients }), 1 / (Number(servings) || 1));
   if (adding) {
     return (
-      <>
-        <button type="button" className="quiet" onClick={() => setAdding(false)}>Back to the recipe</button>
+      <div className="stack">
         <FoodPicker
-          autoBrands={autoBrands}
+          title="Add an ingredient"
+          back="Back to the recipe"
           confirm="Add ingredient"
+          autoBrands={autoBrands}
+          onBack={() => setAdding(false)}
           onPick={async ({ food, amount, unit }) => {
             setIngredients([...ingredients, { food, amount, unitId: unit }]);
             setAdding(false);
           }}
         />
-      </>
+      </div>
     );
   }
   return (

@@ -52,11 +52,22 @@ const STAPLES: Record<string, number[]> = {
   'Tofu, firm': [172475],
 };
 
+/** Foods whose USDA name is already plain. These also rank first. */
+const PLAIN = new Set(
+  `Broccoli|Carrots|Spinach|Cauliflower|Asparagus|Zucchini|Celery|Cucumber|Kale|Beets|Eggplant|Garlic|Onions|Mushrooms|Tomatoes
+  |Lettuce|Cabbage|Brussels sprouts|Green beans|Corn|Peas, green|Avocado|Blueberries|Strawberries|Raspberries|Blackberries|Grapes
+  |Watermelon|Pineapple|Mango|Pear|Peach|Orange|Kiwi fruit|Cherries|Grapefruit|Lemon|Cantaloupe|Olive oil|Quinoa|Lentils|Tuna
+  |Peanuts|Beans, black|Walnuts|Pecans|Cashews|Canola oil|Coconut oil|Hummus|Lobster|Crab|Scallops|Trout|Halibut|Swiss cheese`
+    .split('|')
+    .map((name) => name.trim().toLowerCase()),
+);
+
 const NAMES = new Map(Object.entries(STAPLES).flatMap(([name, ids]) => ids.map((id) => [`usda:${id}`, name])));
 
 export function nameStaple(food: Food): Food {
   const staple = NAMES.get(food.ref);
   if (staple) return { ...food, name: staple, common: true };
+  if (PLAIN.has(food.name.toLowerCase())) return { ...food, common: true };
   // "Beef, ground, 80% lean meat / 20% fat" and "Turkey, ground, 93% lean, 7% fat"
   const ground = food.name.match(/^(Beef|Turkey), ground, (\d+)% lean( meat)?,?( ?\/ ?| )(\d+)% fat$/i);
   if (ground) return { ...food, name: `Ground ${ground[1]!.toLowerCase()}, ${ground[2]}% lean`, common: true };

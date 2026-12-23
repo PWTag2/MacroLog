@@ -1,4 +1,5 @@
 import { scale, sum, type Nutrients } from './nutrients.ts';
+import type { FoodType } from './types.ts';
 
 /** How the food was when its nutrition numbers were measured. `na` means it makes no difference. */
 export type State = 'raw' | 'cooked' | 'as_sold' | 'na';
@@ -24,6 +25,7 @@ export interface Food {
   density?: { gPerMl: number; from: string };
   /** An everyday food, which ranks first in search. */
   common?: boolean;
+  type?: FoodType;
 }
 
 export interface Unit extends Portion {

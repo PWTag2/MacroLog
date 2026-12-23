@@ -1,6 +1,6 @@
 # MacroLog
 
-A food log that counts calories and macros. Search for a food, enter an amount in any unit, say whether you weighed it raw or cooked, and it's added to that day's log. Set daily or weekly targets and look back over any day, week, month or year.
+A food log that counts calories and macros. Search for a food, enter an amount in any unit, say whether you weighed it raw or cooked, and it's added to that day's log. Each day starts blank, and you add numbered meals and snacks as you eat. Set daily or weekly targets and look back over any day, week, month or year.
 
 ## Run it
 
