@@ -249,6 +249,7 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     const corrected = new Map(customs.filter((c) => c.data.replaces).map((c) => [c.data.replaces!, c.id]));
     return groups.map((g) => ({
       ...g,
+      incomplete: g.incomplete && !g.variants.some((v) => corrected.has(v.ref)),
       variants: g.variants.map((v) => (corrected.has(v.ref) ? { ...v, ref: `custom:${corrected.get(v.ref)}` } : v)),
     }));
   };

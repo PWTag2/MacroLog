@@ -16,6 +16,7 @@ const statesIn = (variants: Variant[]) =>
   (['raw', 'cooked', 'as_sold', 'na'] as State[]).filter((s) => variants.some((v) => v.state === s));
 
 function tagFor(group: Group): string {
+  if (group.incomplete) return 'Numbers missing';
   if (group.source === 'custom') return 'My food';
   if (group.source === 'recipe') return 'My recipe';
   const states = statesIn(group.variants);
@@ -117,6 +118,7 @@ function AmountStep({ group, start, title, confirm, onChange, onPick, onCorrect 
   const [nudge, setNudge] = useState(false);
   const { busy, error, submit } = useAction();
   const nutrients = ready && food && unit ? previewOf(food, amount, unit.id) : undefined;
+  const missing = ready && food ? MAIN.filter((k) => food.nutrients[k] === undefined).map((k) => NUTRIENT[k].label.toLowerCase()) : [];
 
   return (
     <>
@@ -203,6 +205,12 @@ function AmountStep({ group, start, title, confirm, onChange, onPick, onCorrect 
               ))}
             </dl>
             {nutrients && <MoreNutrients columns={[{ label: 'Amount', values: nutrients }]} />}
+            {missing.length > 0 && (
+              <p className="note">
+                There's no number for {new Intl.ListFormat('en-US').format(missing)}, so your totals would come out too low.
+                {food.ref.startsWith('brand:') && ' Use “Correct these numbers” to copy them from the label.'}
+              </p>
+            )}
             <ErrorNote>{nudge ? `Choose ${rawOrCooked ? 'raw or cooked' : 'which one it is'} first.` : error}</ErrorNote>
             <button className="primary" disabled={busy}>{confirm}</button>
             {ready && /^(usda|brand):/.test(food.ref) && (

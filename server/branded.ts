@@ -1,9 +1,12 @@
 import type { Food } from '../shared/food.ts';
 import { densityFrom } from '../shared/food.ts';
-import { fromFdc, type NutrientKey } from '../shared/nutrients.ts';
+import { MAIN, fromFdc, type NutrientKey } from '../shared/nutrients.ts';
 import type { Db } from './db.ts';
+import { words, type Group } from './library.ts';
 
 const API = 'https://api.nal.usda.gov/fdc/v1';
+
+const LIMIT = 30;
 
 export class FdcError extends Error {}
 
@@ -112,20 +115,44 @@ export class Branded {
     return (await res.json()) as T;
   }
 
-  async search(query: string) {
+  private async find(query: string, requireAllWords: boolean, pageSize = LIMIT) {
     const { foods } = await this.call<{ foods: SearchFood[] }>('/foods/search', {
       method: 'POST',
-      body: JSON.stringify({ query, dataType: ['Branded'], pageSize: 30, requireAllWords: true }),
+      body: JSON.stringify({ query, dataType: ['Branded'], pageSize, requireAllWords }),
     });
+    return foods;
+  }
+
+  async search(query: string): Promise<Group[]> {
+    const asked = words(query);
+    let foods = await this.find(query, true);
+    if (foods.length === 0 && asked.length > 1) {
+      // One word that isn't in USDA's entry would hide everything, so settle for the closest matches.
+      // USDA ranks these poorly, so look through many and keep the best.
+      foods = await this.find(query, false, 200);
+      const matched = (f: SearchFood) => {
+        const have = words(`${f.description} ${f.brandName ?? ''} ${f.brandOwner ?? ''}`);
+        return asked.filter((w) => have.includes(w)).length;
+      };
+      foods = foods.toSorted((a, b) => matched(b) - matched(a));
+    }
     const seen = new Set<string>();
-    return foods.flatMap((f) => {
+    const groups = foods.flatMap((f): Group[] => {
       const { name, brand } = describe(f);
+      const nutrients = fromFdc(f.foodNutrients.map((n) => ({ id: n.nutrientId, unit: n.unitName, value: n.value })));
       // The same product is listed again for each package size.
-      const id = `${name}|${brand}|${f.servingSize}|${f.foodNutrients.find((n) => n.nutrientId === 1008)?.value}`;
+      const id = `${name}|${brand}|${f.servingSize}|${nutrients.kcal}`;
       if (seen.has(id)) return [];
       seen.add(id);
-      return [{ name, brand, source: 'brand' as const, variants: [{ ref: `brand:${f.fdcId}`, state: 'as_sold' as const }] }];
+      return [{
+        name,
+        brand,
+        source: 'brand',
+        variants: [{ ref: `brand:${f.fdcId}`, state: 'as_sold' }],
+        incomplete: MAIN.some((k) => nutrients[k] === undefined),
+      }];
     });
+    return groups.slice(0, LIMIT).toSorted((a, b) => Number(a.incomplete) - Number(b.incomplete));
   }
 
   async get(ref: string): Promise<Food | undefined> {
