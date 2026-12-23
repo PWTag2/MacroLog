@@ -1,0 +1,366 @@
+import { Hono, type Context } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { HTTPException } from 'hono/http-exception';
+import {
+  customToFood,
+  nutrientsFor,
+  recipeToFood,
+  type CustomFood,
+  type Food,
+  type Ingredient,
+  type Recipe,
+} from '../shared/food.ts';
+import type { Goal } from '../shared/goals.ts';
+import { sum, type Nutrients } from '../shared/nutrients.ts';
+import { checkLogin, endSession, hashPassword, LoginLimiter, SESSION_DAYS, sessionUser, startSession } from './auth.ts';
+import { Branded, FdcError } from './branded.ts';
+import type { Db } from './db.ts';
+import { matches, type Group, type Library } from './library.ts';
+import * as check from './validate.ts';
+
+export interface Entry {
+  id: number;
+  day: string;
+  /** 0 is snacks; 1 and up are numbered meals. */
+  meal: number;
+  food: Food;
+  amount: number;
+  unit: string;
+  nutrients: Nutrients;
+}
+
+interface Options {
+  db: Db;
+  library: Library;
+  fdcKey?: string;
+  allowSignups?: boolean;
+  fetcher?: typeof fetch;
+}
+
+type Env = { Variables: { user: { id: number; username: string } } };
+const COOKIE = 'macrolog_session';
+
+export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }: Options) {
+  const branded = new Branded(db, fdcKey || 'DEMO_KEY', fetcher);
+  const limiter = new LoginLimiter();
+  const app = new Hono<Env>().basePath('/api');
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    if (err instanceof FdcError) return c.json({ error: err.message }, 502);
+    console.error(err);
+    return c.json({ error: 'Something went wrong on the server. Try again.' }, 500);
+  });
+
+  // Browsers send Origin with every write, so this blocks other sites from acting as the signed-in user.
+  app.use(async (c, next) => {
+    if (c.req.method !== 'GET') {
+      const origin = c.req.header('origin');
+      if (origin && URL.parse(origin)?.host !== c.req.header('host')) {
+        throw new HTTPException(403, { message: 'Request blocked: it came from another site.' });
+      }
+    }
+    await next();
+  });
+
+  const body = async (c: Context): Promise<Record<string, unknown>> => {
+    const value = await c.req.json().catch(() => undefined);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : check.bad('The request was not valid.');
+  };
+  const id = (c: Context) => Number(c.req.param('id'));
+  const missing = (what: string): never => {
+    throw new HTTPException(404, { message: `That ${what} no longer exists.` });
+  };
+
+  // --- Sign-in ---------------------------------------------------------------
+
+  const canSignUp = async () =>
+    allowSignups || (await db.execute('select 1 from users limit 1')).rows.length === 0;
+
+  const signIn = async (c: Context, userId: number, username: string) => {
+    const secure = c.req.header('x-forwarded-proto') === 'https' || c.req.url.startsWith('https:');
+    setCookie(c, COOKIE, await startSession(db, userId), {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure,
+      path: '/',
+      maxAge: SESSION_DAYS * 86_400,
+    });
+    return c.json({ username });
+  };
+
+  app.get('/session', async (c) => {
+    const user = await sessionUser(db, getCookie(c, COOKIE));
+    return c.json({ username: user?.username, canSignUp: await canSignUp(), autoBrands: !!fdcKey });
+  });
+
+  app.post('/signup', async (c) => {
+    const { username, password } = await body(c);
+    const name = check.text(username, 'a username', 50);
+    if (typeof password !== 'string' || password.length < 8) check.bad('Use a password with at least 8 characters.');
+    if (!(await canSignUp())) throw new HTTPException(403, { message: 'New accounts are turned off on this site.' });
+    const taken = await db.execute({ sql: 'select 1 from users where username = ?', args: [name] });
+    if (taken.rows.length) check.bad('That username is taken.');
+    const added = await db.execute({
+      sql: 'insert into users (username, password) values (?, ?)',
+      args: [name, await hashPassword(password)],
+    });
+    return signIn(c, Number(added.lastInsertRowid), name);
+  });
+
+  app.post('/login', async (c) => {
+    const { username, password } = await body(c);
+    const name = check.text(username, 'your username', 50);
+    if (typeof password !== 'string') check.bad('Enter your password.');
+    if (limiter.blocked(name)) {
+      throw new HTTPException(429, { message: 'Too many wrong passwords. Try again in 15 minutes.' });
+    }
+    const userId = await checkLogin(db, name, password);
+    if (!userId) {
+      limiter.fail(name);
+      throw new HTTPException(401, { message: 'That username and password don’t match.' });
+    }
+    limiter.clear(name);
+    return signIn(c, userId, name);
+  });
+
+  app.post('/logout', async (c) => {
+    const token = getCookie(c, COOKIE);
+    if (token) await endSession(db, token);
+    deleteCookie(c, COOKIE, { path: '/' });
+    return c.json({});
+  });
+
+  // Everything registered below needs a signed-in user.
+  app.use(async (c, next) => {
+    const user = await sessionUser(db, getCookie(c, COOKIE));
+    if (!user) throw new HTTPException(401, { message: 'Sign in to continue.' });
+    c.set('user', user);
+    await next();
+  });
+
+  // --- The user's saved items ------------------------------------------------
+
+  type Table = 'custom_foods' | 'recipes' | 'goals';
+
+  const all = async <T>(table: Table, userId: number) =>
+    (await db.execute({ sql: `select id, data from ${table} where user_id = ? order by id desc`, args: [userId] })).rows.map(
+      (r) => ({ id: Number(r.id), data: JSON.parse(String(r.data)) as T }),
+    );
+  const one = async <T>(table: Table, userId: number, rowId: number): Promise<T | undefined> => {
+    const { rows } = await db.execute({
+      sql: `select data from ${table} where user_id = ? and id = ?`,
+      args: [userId, rowId],
+    });
+    return rows[0] && JSON.parse(String(rows[0].data));
+  };
+
+  /** Adds list, create, update and delete routes for one kind of saved item. */
+  const resource = <T>(
+    path: string,
+    table: Table,
+    what: string,
+    parse: (body: Record<string, unknown>, userId: number, previous?: T) => T | Promise<T>,
+  ) => {
+    app.get(path, async (c) => c.json((await all<T>(table, c.get('user').id)).map((r) => ({ ...r.data, id: r.id }))));
+    app.post(path, async (c) => {
+      const userId = c.get('user').id;
+      const data = await parse(await body(c), userId);
+      const added = await db.execute({
+        sql: `insert into ${table} (user_id, data) values (?, ?)`,
+        args: [userId, JSON.stringify(data)],
+      });
+      return c.json({ ...data, id: Number(added.lastInsertRowid) }, 201);
+    });
+    app.put(`${path}/:id`, async (c) => {
+      const userId = c.get('user').id;
+      const previous = (await one<T>(table, userId, id(c))) ?? missing(what);
+      const data = await parse(await body(c), userId, previous);
+      await db.execute({
+        sql: `update ${table} set data = ? where user_id = ? and id = ?`,
+        args: [JSON.stringify(data), userId, id(c)],
+      });
+      return c.json({ ...data, id: id(c) });
+    });
+    app.delete(`${path}/:id`, async (c) => {
+      await db.execute({ sql: `delete from ${table} where user_id = ? and id = ?`, args: [c.get('user').id, id(c)] });
+      return c.json({});
+    });
+  };
+
+  const findFood = async (userId: number, ref: unknown): Promise<Food | undefined> => {
+    if (typeof ref !== 'string') return undefined;
+    const [kind, rowId] = ref.split(':');
+    if (kind === 'usda') return library.get(ref);
+    if (kind === 'brand') return branded.get(ref);
+    if (kind === 'custom') {
+      const custom = await one<CustomFood>('custom_foods', userId, Number(rowId));
+      return custom && customToFood(Number(rowId), custom);
+    }
+    if (kind === 'recipe') {
+      const recipe = await one<Recipe>('recipes', userId, Number(rowId));
+      return recipe && recipeToFood(Number(rowId), recipe);
+    }
+    return undefined;
+  };
+
+  const measure = (food: Food, amount: number, unit: unknown): Nutrients => {
+    try {
+      return nutrientsFor(food, amount, String(unit));
+    } catch (err) {
+      return check.bad((err as Error).message);
+    }
+  };
+
+  resource<CustomFood>('/custom-foods', 'custom_foods', 'food', check.customFood);
+  resource<Omit<Goal, 'id'>>('/goals', 'goals', 'goal', check.goal);
+  resource<Recipe>('/recipes', 'recipes', 'recipe', async (b, userId, previous) => {
+    if (!Array.isArray(b.ingredients) || !b.ingredients.length) check.bad('Add at least one ingredient.');
+    const ingredients: Ingredient[] = [];
+    for (const i of b.ingredients as { ref?: string; amount?: number; unitId?: string }[]) {
+      // An ingredient that was since deleted still has its numbers in the saved recipe.
+      const food =
+        (await findFood(userId, i.ref)) ??
+        previous?.ingredients.find((p) => p.food.ref === i.ref)?.food ??
+        missing('ingredient');
+      const amount = check.positive(i.amount, `an amount for ${food.name}`);
+      measure(food, amount, i.unitId);
+      ingredients.push({ food, amount, unitId: String(i.unitId) });
+    }
+    return {
+      name: check.text(b.name, 'a name'),
+      ingredients,
+      servings: check.positive(b.servings, 'the number of servings'),
+      finishedWeight: b.finishedWeight ? check.positive(b.finishedWeight, 'the finished weight') : undefined,
+    };
+  });
+
+  // --- Finding foods ---------------------------------------------------------
+
+  /** Swaps in the user's corrected version of any food they have corrected. */
+  const applyCorrections = (groups: Group[], customs: { id: number; data: CustomFood }[]): Group[] => {
+    const corrected = new Map(customs.filter((c) => c.data.replaces).map((c) => [c.data.replaces!, c.id]));
+    return groups.map((g) => ({
+      ...g,
+      variants: g.variants.map((v) => (corrected.has(v.ref) ? { ...v, ref: `custom:${corrected.get(v.ref)}` } : v)),
+    }));
+  };
+
+  app.get('/search', async (c) => {
+    const query = c.req.query('q')?.slice(0, 200) ?? '';
+    const userId = c.get('user').id;
+    const customs = await all<CustomFood>('custom_foods', userId);
+    const mine: Group[] = [
+      ...(await all<Recipe>('recipes', userId))
+        .filter((r) => matches(query, r.data))
+        .map((r) => ({ name: r.data.name, source: 'recipe' as const, variants: [{ ref: `recipe:${r.id}`, state: 'na' as const }] })),
+      ...customs
+        .filter((r) => matches(query, r.data))
+        .map((r) => ({
+          name: r.data.name,
+          brand: r.data.brand,
+          source: 'custom' as const,
+          variants: [{ ref: `custom:${r.id}`, state: r.data.state }],
+        })),
+    ];
+    const found = applyCorrections(library.search(query), customs);
+    // A corrected food would show up twice: once on its own and once in place of the original.
+    const inGroup = new Set(found.filter((g) => g.variants.length > 1).flatMap((g) => g.variants.map((v) => v.ref)));
+    const own = new Set(mine.map((g) => g.variants[0]!.ref));
+    return c.json([
+      ...mine.filter((g) => !inGroup.has(g.variants[0]!.ref)),
+      ...found.filter((g) => g.variants.length > 1 || !own.has(g.variants[0]!.ref)),
+    ]);
+  });
+
+  app.get('/search/brands', async (c) => {
+    const query = c.req.query('q')?.trim().slice(0, 200);
+    if (!query) return c.json([]);
+    const customs = await all<CustomFood>('custom_foods', c.get('user').id);
+    return c.json(applyCorrections(await branded.search(query), customs));
+  });
+
+  app.get('/recent', async (c) => {
+    const { rows } = await db.execute({
+      sql: `select food, amount, unit from entries where id in (
+              select max(id) from entries where user_id = ? group by json_extract(food, '$.ref')
+            ) order by id desc limit 15`,
+      args: [c.get('user').id],
+    });
+    return c.json(rows.map((r) => ({ food: JSON.parse(String(r.food)), amount: r.amount, unit: r.unit })));
+  });
+
+  app.get('/foods/:ref', async (c) => c.json((await findFood(c.get('user').id, c.req.param('ref'))) ?? missing('food')));
+
+  // --- The log ---------------------------------------------------------------
+
+  const toEntry = (r: Record<string, unknown>): Entry => ({
+    id: Number(r.id),
+    day: String(r.day),
+    meal: Number(r.meal),
+    food: JSON.parse(String(r.food)),
+    amount: Number(r.amount),
+    unit: String(r.unit),
+    nutrients: JSON.parse(String(r.nutrients)),
+  });
+
+  app.get('/entries', async (c) => {
+    const { rows } = await db.execute({
+      sql: 'select * from entries where user_id = ? and day = ? order by id',
+      args: [c.get('user').id, check.day(c.req.query('day'))],
+    });
+    return c.json(rows.map((r) => toEntry(r as never)));
+  });
+
+  app.post('/entries', async (c) => {
+    const b = await body(c);
+    const userId = c.get('user').id;
+    const food = (await findFood(userId, b.ref)) ?? missing('food');
+    const amount = check.positive(b.amount, 'an amount');
+    const nutrients = measure(food, amount, b.unit);
+    const entry = { day: check.day(b.day), meal: check.meal(b.meal), food, amount, unit: String(b.unit), nutrients };
+    const added = await db.execute({
+      sql: 'insert into entries (user_id, day, meal, food, amount, unit, nutrients) values (?, ?, ?, ?, ?, ?, ?)',
+      args: [userId, entry.day, entry.meal, JSON.stringify(food), amount, entry.unit, JSON.stringify(nutrients)],
+    });
+    return c.json({ ...entry, id: Number(added.lastInsertRowid) }, 201);
+  });
+
+  app.put('/entries/:id', async (c) => {
+    const b = await body(c);
+    const userId = c.get('user').id;
+    const { rows } = await db.execute({ sql: 'select * from entries where user_id = ? and id = ?', args: [userId, id(c)] });
+    const entry = rows[0] ? toEntry(rows[0] as never) : missing('entry');
+    const amount = check.positive(b.amount, 'an amount');
+    const nutrients = measure(entry.food, amount, b.unit);
+    const updated = { ...entry, amount, unit: String(b.unit), meal: check.meal(b.meal), nutrients };
+    await db.execute({
+      sql: 'update entries set amount = ?, unit = ?, meal = ?, nutrients = ? where user_id = ? and id = ?',
+      args: [amount, updated.unit, updated.meal, JSON.stringify(nutrients), userId, entry.id],
+    });
+    return c.json(updated);
+  });
+
+  app.delete('/entries/:id', async (c) => {
+    await db.execute({ sql: 'delete from entries where user_id = ? and id = ?', args: [c.get('user').id, id(c)] });
+    return c.json({});
+  });
+
+  /** Totals for each day that has something logged. */
+  app.get('/totals', async (c) => {
+    const { rows } = await db.execute({
+      sql: 'select day, nutrients from entries where user_id = ? and day between ? and ?',
+      args: [c.get('user').id, check.day(c.req.query('from')), check.day(c.req.query('to'))],
+    });
+    const byDay = new Map<string, Nutrients[]>();
+    for (const r of rows) {
+      const day = String(r.day);
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day)!.push(JSON.parse(String(r.nutrients)));
+    }
+    return c.json(Object.fromEntries([...byDay].map(([day, list]) => [day, sum(list)])));
+  });
+
+  app.all('*', () => missing('page'));
+  return app;
+}
