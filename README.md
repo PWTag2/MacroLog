@@ -53,10 +53,10 @@ npm run typecheck
 
 ### Update the built-in foods
 
-Download the JSON files for Foundation Foods, SR Legacy and FNDDS from https://fdc.nal.usda.gov/download-datasets, unzip them, then list them in this order:
+Download the JSON files for SR Legacy, Foundation Foods and FNDDS from https://fdc.nal.usda.gov/download-datasets, unzip them, then list them in this order:
 
 ```sh
-npm run foods -- foundation.json sr_legacy.json survey.json
+npm run foods -- sr_legacy.json foundation.json survey.json
 ```
 
 Food data: U.S. Department of Agriculture, Agricultural Research Service. FoodData Central. Public domain (CC0).

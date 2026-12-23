@@ -60,6 +60,11 @@ describe('raw and cooked', () => {
     expect(parse('Milk, dry, nonfat', 'Dairy and Egg Products').state).toBe('na');
     expect(parse('Chicken breast, grilled, from raw').state).toBe('cooked');
     expect(parse('Beef, ground, uncooked').state).toBe('raw');
+    expect(parse("Fish, cod, Atlantic, raw (Includes foods for USDA's Food Distribution Program)")).toMatchObject({
+      name: 'Cod, Atlantic',
+      state: 'raw',
+    });
+    expect(parse('Beans, black, mature seeds, canned', 'Legumes and Legume Products').state).toBe('na');
     expect(parse('Oil, olive, salad or cooking').state).toBe('na');
   });
 });

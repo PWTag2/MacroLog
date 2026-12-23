@@ -13,7 +13,14 @@ export interface Picked {
 const SOURCE = { usda: '', brand: '', custom: 'My food', recipe: 'My recipe' };
 
 const statesIn = (variants: Variant[]) =>
-  (['raw', 'cooked'] as State[]).filter((s) => variants.some((v) => v.state === s));
+  (['raw', 'cooked', 'as_sold', 'na'] as State[]).filter((s) => variants.some((v) => v.state === s));
+
+function tagFor(group: Group): string {
+  if (SOURCE[group.source]) return SOURCE[group.source];
+  const states = statesIn(group.variants);
+  if (states.includes('raw') && states.includes('cooked')) return 'Raw or cooked';
+  return states.length === 1 && group.source === 'usda' ? STATE_LABEL[states[0]!] : '';
+}
 
 export const preparation = (f: { state: State; method?: string }) =>
   [STATE_LABEL[f.state], f.method].filter(Boolean).join(', ');
@@ -75,7 +82,8 @@ function Details({ group, start, extra, confirm, onPick, onCorrect }: {
 }) {
   const states = statesIn(group.variants);
   // With both raw and cooked numbers on hand, the user has to say which one they weighed.
-  const mustAsk = states.length === 2;
+  const mustAsk = states.length > 1;
+  const rawOrCooked = states.includes('raw') && states.includes('cooked');
   const [state, setState] = useState<State | undefined>(mustAsk ? undefined : group.variants[0]!.state);
   const options = group.variants.filter((v) => v.state === state);
   const [chosen, setChosen] = useState<string>();
@@ -113,18 +121,18 @@ function Details({ group, start, extra, confirm, onPick, onCorrect }: {
 
       {mustAsk && (
         <div className="field">
-          <span>Did you weigh it raw or cooked?</span>
+          <span>{rawOrCooked ? 'Did you weigh it raw or cooked?' : 'Which one is it?'}</span>
           <Choice
             label="Raw or cooked"
-            options={states.map((s) => ({ value: s, label: STATE_LABEL[s] }))}
+            options={states.map((s) => ({ value: s, label: STATE_LABEL[s] || (rawOrCooked ? 'Not sure' : 'Plain') }))}
             value={state}
             onChange={setState}
           />
         </div>
       )}
-      {!mustAsk && states.length === 1 && (
+      {!mustAsk && (state === 'raw' || state === 'cooked') && (
         <p className="note">
-          These numbers are for <strong>{states[0]}</strong> food. Weigh it {states[0] === 'raw' ? 'before' : 'after'} cooking,
+          These numbers are for <strong>{state}</strong> food. Weigh it {state === 'raw' ? 'before' : 'after'} cooking,
           or the totals will be off.
         </p>
       )}
@@ -140,6 +148,8 @@ function Details({ group, start, extra, confirm, onPick, onCorrect }: {
           </select>
         </Field>
       )}
+
+      {options.length === 1 && options[0]!.method && <p className="muted">Prepared: {options[0]!.method}</p>}
 
       <ErrorNote>{loaded.error}</ErrorNote>
       {loaded.loading && <p className="muted">Loading…</p>}
@@ -170,8 +180,7 @@ function ResultList({ groups, selected, onSelect }: {
   return (
     <ul className="results">
       {groups.map((g) => {
-        const states = statesIn(g.variants);
-        const tag = SOURCE[g.source] || (states.length === 2 ? 'Raw or cooked' : states.map((s) => STATE_LABEL[s]).join());
+        const tag = tagFor(g);
         return (
           <li key={g.variants[0]!.ref}>
             <button type="button" aria-pressed={selected?.variants[0]!.ref === g.variants[0]!.ref} onClick={() => onSelect(g)}>

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { convert } from '../scripts/convert.ts';
 import { createApp } from '../server/app.ts';
+import { brandedToFood } from '../server/branded.ts';
 import { openDb } from '../server/db.ts';
 import { Library } from '../server/library.ts';
 import { USDA } from './fixtures.ts';
@@ -99,6 +100,7 @@ describe('search', () => {
     const call = await signedIn();
     expect((await call('GET', '/search?q=eggs')).body[0].name).toMatch(/^Egg/);
     expect((await call('GET', '/search?q=roasted%20chicken')).body).toHaveLength(1);
+    expect((await call('GET', '/search?q=roasted')).body).toEqual([]);
     expect((await call('GET', '/search?q=zebra')).body).toEqual([]);
   });
 
@@ -122,6 +124,21 @@ describe('packaged foods', () => {
     const tbsp = await call('POST', '/entries', { ...entry, unit: 'tbsp' });
     expect(tbsp.body.nutrients.kcal).toBeCloseTo(95, 6);
     expect(fdcCalls).toHaveLength(1);
+  });
+});
+
+describe('package label data', () => {
+  const label = (householdServingFullText: string, servingSize: number, servingSizeUnit = 'g') =>
+    brandedToFood({ ...PEANUT_BUTTER, householdServingFullText, servingSize, servingSizeUnit });
+
+  it('cleans up unit codes', () => {
+    expect(label('1 ONZ', 28).portions[0]!.label).toBe('serving (1 oz)');
+    expect(label('8 OZA', 240, 'ml')).toMatchObject({ basis: 'ml', portions: [{ label: 'serving (8 fl oz)', qty: 240 }] });
+  });
+
+  it('ignores impossible cup weights', () => {
+    expect(label('1 cup', 2).density).toBeUndefined();
+    expect(label('0.25 cup', 28).density?.gPerMl).toBeCloseTo(0.473, 2);
   });
 });
 

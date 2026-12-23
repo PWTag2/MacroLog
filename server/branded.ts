@@ -64,14 +64,21 @@ export function brandedToFood(f: DetailFood): Food {
       if (typeof value === 'number') nutrients[key] = (value * 100) / size;
     }
   }
-  const household = f.householdServingFullText?.trim().toLowerCase();
+  const household = f.householdServingFullText
+    ?.trim()
+    .toLowerCase()
+    .replace(/\bonz\b/, 'oz')
+    .replace(/\boza\b/, 'fl oz')
+    .replace(/\bgrm\b/, 'g');
   const portions = size ? [{ label: household ? `serving (${household})` : 'serving', qty: size }] : [];
   // "0.5 cup" or "2 tbsp" on a label also tells us how much a cup of it weighs.
   const measure = household?.match(/^([\d.]+)\s*(.+)$/);
-  const density =
+  const measured =
     basis === 'g' && size && measure && +measure[1]! > 0
       ? densityFrom([{ label: measure[2]!, qty: size / +measure[1]! }])
       : undefined;
+  // No food is this light or heavy, so the label data has a typo or describes the prepared food (a tea bag's "1 cup").
+  const density = measured && measured.gPerMl > 0.02 && measured.gPerMl < 2 ? measured : undefined;
   return { ref: `brand:${f.fdcId}`, ...describe(f), state: 'as_sold', basis, nutrients, portions, density };
 }
 

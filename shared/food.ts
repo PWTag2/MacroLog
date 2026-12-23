@@ -22,6 +22,8 @@ export interface Food {
   nutrients: Nutrients;
   portions: Portion[];
   density?: { gPerMl: number; from: string };
+  /** An everyday food, which ranks first in search. */
+  common?: boolean;
 }
 
 export interface Unit extends Portion {

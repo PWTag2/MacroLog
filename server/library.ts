@@ -19,6 +19,7 @@ export interface Group {
 
 interface Indexed extends Group {
   words: string[];
+  common: boolean;
 }
 
 /** Drops plural endings so "eggs" finds "egg" and "berries" finds "berry". */
@@ -32,6 +33,8 @@ const words = (text: string) => (text.toLowerCase().match(/[a-z0-9%]+/g) ?? []).
 
 /** Rarely what someone means when they type a plain food name. */
 const UNUSUAL = /\b(babyfood|baby food|infant formula|alaska native|industrial|imitation|dehydrated|powder|flour|restaurant|fast foods?|navajo|snacks?|candies|glucose reduced|stabilized)\b/i;
+/** Processed versions, which should come after the plain food. */
+const PROCESSED = /\b(breaded|tenders|nuggets|coated|batter|roll|rolls)\b/i;
 
 /** Higher is better; undefined means no match. */
 function score(query: string[], item: { name: string; words: string[] }): number | undefined {
@@ -45,6 +48,12 @@ function score(query: string[], item: { name: string; words: string[] }): number
   return total - item.words.length * 0.6;
 }
 
+/** Raw first, then the plainest version, so the default choice has nothing added to it. */
+function plainness({ state, method = '' }: Variant): number {
+  const added = /with (added )?salt|with (oil|butter)|honey/i.test(method) ? 2 : /fried/i.test(method) ? 1 : 0;
+  return ['raw', 'na', 'cooked', 'as_sold'].indexOf(state) * 10 + added;
+}
+
 export class Library {
   private foods = new Map<string, Food>();
   private groups: Indexed[] = [];
@@ -56,7 +65,7 @@ export class Library {
       const key = groupKey(food.name);
       let group = groups.get(key);
       if (!group) {
-        group = { name: food.name, source: 'usda', variants: [], words: words(food.name) };
+        group = { name: food.name, source: 'usda', variants: [], words: words(food.name), common: !!food.common };
         groups.set(key, group);
       }
       // The same preparation can appear in two USDA datasets. Foods are ordered best first, so keep the first.
@@ -65,6 +74,7 @@ export class Library {
       }
     }
     this.groups = [...groups.values()];
+    for (const g of this.groups) g.variants.sort((a, b) => plainness(a) - plainness(b));
   }
 
   static load(path: string): Library {
@@ -89,17 +99,18 @@ export class Library {
     const asked = text.toLowerCase();
     return this.groups
       .flatMap((g) => {
+        if (!query.some((q) => g.words.some((w) => w.startsWith(q)))) return [];
         // "raw chicken breast" should still find the group whose name no longer says "raw".
         const extra = g.variants.flatMap((v) => [v.state, ...words(v.method ?? '')]);
         const base = score(query, { name: g.name, words: [...g.words, ...extra.filter((w) => query.includes(w))] });
         if (base === undefined) return [];
         const unusual = UNUSUAL.test(g.name) && !UNUSUAL.test(asked) ? 8 : 0;
-        const hasStates = g.variants.length > 1 ? 1.5 : 0;
-        return [{ g, s: base - unusual + hasStates }];
+        const processed = PROCESSED.test(g.name) && !PROCESSED.test(asked) ? 4 : 0;
+        return [{ g, s: base - unusual - processed + (g.common ? 10 : 0) + (g.variants.length > 1 ? 1.5 : 0) }];
       })
       .sort((a, b) => b.s - a.s)
       .slice(0, limit)
-      .map(({ g: { words: _, ...group } }) => group);
+      .map(({ g }) => ({ name: g.name, source: g.source, variants: g.variants }));
   }
 }
 
