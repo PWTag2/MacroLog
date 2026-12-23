@@ -6,6 +6,8 @@ import { words, type Group } from './library.ts';
 
 const API = 'https://api.nal.usda.gov/fdc/v1';
 
+const LIMIT = 30;
+
 export class FdcError extends Error {}
 
 interface SearchFood {
@@ -113,10 +115,10 @@ export class Branded {
     return (await res.json()) as T;
   }
 
-  private async find(query: string, requireAllWords: boolean) {
+  private async find(query: string, requireAllWords: boolean, pageSize = LIMIT) {
     const { foods } = await this.call<{ foods: SearchFood[] }>('/foods/search', {
       method: 'POST',
-      body: JSON.stringify({ query, dataType: ['Branded'], pageSize: 30, requireAllWords }),
+      body: JSON.stringify({ query, dataType: ['Branded'], pageSize, requireAllWords }),
     });
     return foods;
   }
@@ -126,7 +128,8 @@ export class Branded {
     let foods = await this.find(query, true);
     if (foods.length === 0 && asked.length > 1) {
       // One word that isn't in USDA's entry would hide everything, so settle for the closest matches.
-      foods = await this.find(query, false);
+      // USDA ranks these poorly, so look through many and keep the best.
+      foods = await this.find(query, false, 200);
       const matched = (f: SearchFood) => {
         const have = words(`${f.description} ${f.brandName ?? ''} ${f.brandOwner ?? ''}`);
         return asked.filter((w) => have.includes(w)).length;
@@ -149,7 +152,7 @@ export class Branded {
         incomplete: MAIN.some((k) => nutrients[k] === undefined),
       }];
     });
-    return groups.toSorted((a, b) => Number(a.incomplete) - Number(b.incomplete));
+    return groups.slice(0, LIMIT).toSorted((a, b) => Number(a.incomplete) - Number(b.incomplete));
   }
 
   async get(ref: string): Promise<Food | undefined> {
