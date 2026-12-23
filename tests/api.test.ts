@@ -97,6 +97,66 @@ describe('sign-in', () => {
   });
 });
 
+describe('a public site', () => {
+  const from = (ip: string) => ({ 'x-test-ip': ip });
+  const login = (username: string, password: string, ip: string) =>
+    client()('POST', '/login', { username, password }, from(ip));
+
+  beforeEach(async () => {
+    app = createApp({ db: await openDb(':memory:'), library, allowSignups: true, clientIp: (c) => c.req.header('x-test-ip') ?? 'home' });
+  });
+
+  it('does not let a stranger lock someone out', async () => {
+    await signedIn('pat');
+    for (let i = 0; i < 10; i++) await login('pat', 'wrong', '6.6.6.6');
+    expect((await login('pat', 'correct horse', '6.6.6.6')).status).toBe(429);
+    expect((await login('pat', 'correct horse', '1.1.1.1')).status).toBe(200);
+  });
+
+  it('counts guesses that arrive at the same moment', async () => {
+    await signedIn('pat');
+    const all = await Promise.all(Array.from({ length: 30 }, () => login('pat', 'wrong', '6.6.6.6')));
+    expect(all.filter((r) => r.status === 401)).toHaveLength(10);
+  });
+
+  it('limits new accounts from one address, and refuses a taken name', async () => {
+    const join = (username: string, ip: string) =>
+      client()('POST', '/signup', { username, password: 'correct horse' }, from(ip));
+    for (let i = 0; i < 10; i++) expect((await join(`user${i}`, '6.6.6.6')).status).toBe(200);
+    expect((await join('user10', '6.6.6.6')).status).toBe(429);
+    expect(await join('USER1', '1.1.1.1')).toMatchObject({ status: 400, body: { error: 'That username is taken.' } });
+  });
+
+  it('refuses oversized requests', async () => {
+    expect((await client()('POST', '/login', { username: 'x'.repeat(200_000) })).status).toBe(413);
+  });
+
+  it('changes a password and signs out other devices', async () => {
+    const laptop = await signedIn('pat');
+    const phone = client();
+    await phone('POST', '/login', { username: 'pat', password: 'correct horse' });
+    const change = (current: string) => laptop('PUT', '/account/password', { current, password: 'battery staple' });
+    expect((await change('wrong')).status).toBe(400);
+    expect((await change('correct horse')).status).toBe(200);
+    expect((await laptop('GET', '/goals')).status).toBe(200);
+    expect((await phone('GET', '/goals')).status).toBe(401);
+    expect((await login('pat', 'battery staple', 'home')).status).toBe(200);
+  });
+
+  it('deletes one account and leaves the others', async () => {
+    const [pat, sam] = [await signedIn('pat'), await signedIn('sam')];
+    for (const call of [pat, sam]) {
+      await call('POST', '/entries', { mealId: await newMeal(call), ref: 'usda:6', amount: 100, unit: 'g' });
+    }
+    expect((await pat('DELETE', '/account', { password: 'wrong' })).status).toBe(400);
+    expect((await pat('DELETE', '/account', { password: 'correct horse' })).status).toBe(200);
+    expect((await pat('GET', '/goals')).status).toBe(401);
+    expect((await sam('GET', '/recent')).body).toHaveLength(1);
+    const again = await signedIn('pat');
+    expect((await again('GET', '/recent')).body).toEqual([]);
+  });
+});
+
 describe('search', () => {
   it('returns one food with its raw and cooked versions', async () => {
     const { body } = await (await signedIn())('GET', '/search?q=chicken%20breasts');
@@ -164,6 +224,13 @@ describe('packaged food search', () => {
   it('puts foods with missing numbers last and marks them', async () => {
     const found = await search(() => [hit(1, 'SODIUM ONLY', []), hit(2, 'NO FAT', NUTRIENTS.slice(0, 3)), hit(3, 'COMPLETE')], 'quest');
     expect(found).toEqual([['Complete', false], ['Sodium only', true], ['No fat', true]]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('remembers a search, so asking again uses no USDA request', async () => {
+    await search(() => [hit(1, 'COOKIE BAR')], 'quest bar');
+    const other = await signedIn('sam');
+    expect((await other('GET', '/search/brands?q=Quest%20%20Bar')).body).toHaveLength(1);
     expect(asked).toHaveLength(1);
   });
 

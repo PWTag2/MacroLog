@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import {
@@ -13,10 +14,20 @@ import {
 import type { Goal } from '../shared/goals.ts';
 import { sum, type Nutrients } from '../shared/nutrients.ts';
 import { isFoodType } from '../shared/types.ts';
-import { checkLogin, endSession, hashPassword, LoginLimiter, SESSION_DAYS, sessionUser, startSession } from './auth.ts';
+import {
+  checkLogin,
+  deleteUser,
+  endSession,
+  hashPassword,
+  SESSION_DAYS,
+  sessionUser,
+  setPassword,
+  startSession,
+} from './auth.ts';
 import { Branded, FdcError } from './branded.ts';
 import type { Db } from './db.ts';
 import { matches, type Group, type Library } from './library.ts';
+import { Limiter } from './limits.ts';
 import * as check from './validate.ts';
 
 export interface Entry {
@@ -42,14 +53,20 @@ interface Options {
   fdcKey?: string;
   allowSignups?: boolean;
   fetcher?: typeof fetch;
+  /** The visitor's internet address, for limiting sign-ups and password guesses. */
+  clientIp?: (c: Context) => string;
 }
 
 type Env = { Variables: { user: { id: number; username: string } } };
 const COOKIE = 'macrolog_session';
 
-export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }: Options) {
+export function createApp({ db, library, fdcKey, allowSignups = false, fetcher, clientIp = () => 'local' }: Options) {
   const branded = new Branded(db, fdcKey || 'DEMO_KEY', fetcher);
-  const limiter = new LoginLimiter();
+  const signups = new Limiter(10, 60);
+  const writes = new Limiter(1000, 60);
+  // One visitor guessing at one name is stopped early. The wider limits catch guessing spread over
+  // many names or many addresses, and are high enough that a stranger can't easily lock someone out.
+  const guesses = { pair: new Limiter(10, 15), ip: new Limiter(50, 15), name: new Limiter(100, 15) };
   const app = new Hono<Env>().basePath('/api');
 
   app.onError((err, c) => {
@@ -70,11 +87,23 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     await next();
   });
 
+  app.use(
+    bodyLimit({
+      maxSize: 100_000,
+      onError: () => {
+        throw new HTTPException(413, { message: 'That is too much to save at once.' });
+      },
+    }),
+  );
+
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     const value = await c.req.json().catch(() => undefined);
     return value && typeof value === 'object' ? (value as Record<string, unknown>) : check.bad('The request was not valid.');
   };
   const id = (c: Context) => Number(c.req.param('id'));
+  const tooMany = (message: string): never => {
+    throw new HTTPException(429, { message });
+  };
   const missing = (what: string): never => {
     throw new HTTPException(404, { message: `That ${what} no longer exists.` });
   };
@@ -96,6 +125,24 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     return c.json({ username });
   };
 
+  const newPassword = (value: unknown): string =>
+    typeof value === 'string' && value.length >= 8 && value.length <= 200
+      ? value
+      : check.bad('Use a password with 8 to 200 characters.');
+
+  /** Checks a password, counting every try before the answer is known so that tries sent at once all count. */
+  const verify = async (c: Context, username: string, password: unknown): Promise<number | undefined> => {
+    if (typeof password !== 'string' || !password) return check.bad('Enter your password.');
+    const ip = clientIp(c);
+    const name = username.toLowerCase();
+    const tries: [Limiter, string][] = [[guesses.pair, `${ip} ${name}`], [guesses.ip, ip], [guesses.name, name]];
+    if (tries.some(([limit, key]) => limit.full(key))) tooMany('Too many tries. Wait 15 minutes, then try again.');
+    for (const [limit, key] of tries) limit.add(key);
+    const userId = await checkLogin(db, username, password.slice(0, 200));
+    if (userId) guesses.pair.clear(`${ip} ${name}`);
+    return userId;
+  };
+
   app.get('/session', async (c) => {
     const user = await sessionUser(db, getCookie(c, COOKIE));
     return c.json({ username: user?.username, canSignUp: await canSignUp(), autoBrands: !!fdcKey });
@@ -104,30 +151,26 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
   app.post('/signup', async (c) => {
     const { username, password } = await body(c);
     const name = check.text(username, 'a username', 50);
-    if (typeof password !== 'string' || password.length < 8) check.bad('Use a password with at least 8 characters.');
+    const secret = newPassword(password);
     if (!(await canSignUp())) throw new HTTPException(403, { message: 'New accounts are turned off on this site.' });
-    const taken = await db.execute({ sql: 'select 1 from users where username = ?', args: [name] });
-    if (taken.rows.length) check.bad('That username is taken.');
+    const ip = clientIp(c);
+    if (signups.full(ip)) tooMany('Too many new accounts from here. Try again in an hour.');
+    signups.add(ip);
     const added = await db.execute({
-      sql: 'insert into users (username, password) values (?, ?)',
-      args: [name, await hashPassword(password)],
+      sql: 'insert into users (username, password) values (?, ?) on conflict do nothing',
+      args: [name, await hashPassword(secret)],
     });
+    if (!added.rowsAffected) check.bad('That username is taken.');
     return signIn(c, Number(added.lastInsertRowid), name);
   });
 
   app.post('/login', async (c) => {
     const { username, password } = await body(c);
     const name = check.text(username, 'your username', 50);
-    if (typeof password !== 'string') check.bad('Enter your password.');
-    if (limiter.blocked(name)) {
-      throw new HTTPException(429, { message: 'Too many wrong passwords. Try again in 15 minutes.' });
-    }
-    const userId = await checkLogin(db, name, password);
+    const userId = await verify(c, name, password);
     if (!userId) {
-      limiter.fail(name);
       throw new HTTPException(401, { message: 'That username and password don’t match.' });
     }
-    limiter.clear(name);
     return signIn(c, userId, name);
   });
 
@@ -143,7 +186,31 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     const user = await sessionUser(db, getCookie(c, COOKIE));
     if (!user) throw new HTTPException(401, { message: 'Sign in to continue.' });
     c.set('user', user);
+    if (c.req.method !== 'GET') {
+      if (writes.full(String(user.id))) tooMany('That is a lot of changes in one hour. Wait a while, then try again.');
+      writes.add(String(user.id));
+    }
     await next();
+  });
+
+  // --- The account itself ----------------------------------------------------
+
+  app.put('/account/password', async (c) => {
+    const { current, password } = await body(c);
+    const { id: userId, username } = c.get('user');
+    const secret = newPassword(password);
+    if (!(await verify(c, username, current))) check.bad('Your current password is not right.');
+    await setPassword(db, userId, secret);
+    return signIn(c, userId, username);
+  });
+
+  app.delete('/account', async (c) => {
+    const { password } = await body(c);
+    const { id: userId, username } = c.get('user');
+    if (!(await verify(c, username, password))) check.bad('That password is not right.');
+    await deleteUser(db, userId);
+    deleteCookie(c, COOKIE, { path: '/' });
+    return c.json({});
   });
 
   // --- The user's saved items ------------------------------------------------
@@ -199,7 +266,7 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     if (typeof ref !== 'string') return undefined;
     const [kind, rowId] = ref.split(':');
     if (kind === 'usda') return library.get(ref);
-    if (kind === 'brand') return branded.get(ref);
+    if (kind === 'brand') return branded.get(ref, userId);
     if (kind === 'custom') {
       const custom = await one<CustomFood>('custom_foods', userId, Number(rowId));
       return custom && customToFood(Number(rowId), custom);
@@ -223,6 +290,7 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
   resource<Omit<Goal, 'id'>>('/goals', 'goals', 'goal', check.goal);
   resource<Recipe>('/recipes', 'recipes', 'recipe', async (b, userId, previous) => {
     if (!Array.isArray(b.ingredients) || !b.ingredients.length) check.bad('Add at least one ingredient.');
+    if (b.ingredients.length > 100) check.bad('A recipe can have up to 100 ingredients.');
     const ingredients: Ingredient[] = [];
     for (const i of b.ingredients as { ref?: string; amount?: number; unitId?: string }[]) {
       // An ingredient that was since deleted still has its numbers in the saved recipe.
@@ -291,7 +359,7 @@ export function createApp({ db, library, fdcKey, allowSignups = false, fetcher }
     const query = c.req.query('q')?.trim().slice(0, 200);
     if (!query) return c.json([]);
     const customs = await all<CustomFood>('custom_foods', c.get('user').id);
-    return c.json(applyCorrections(await branded.search(query), customs));
+    return c.json(applyCorrections(await branded.search(query, c.get('user').id), customs));
   });
 
   app.get('/recent', async (c) => {

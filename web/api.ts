@@ -26,7 +26,7 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: st
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("Can't reach MacroLog. Check that it's running, then try again.", 0);
+    throw new ApiError("Can't reach MacroLog. Check your connection, then try again.", 0);
   }
   const data = await res.json().catch(() => ({ error: 'MacroLog sent back something unexpected. Try again.' }));
   if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'));

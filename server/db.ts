@@ -46,6 +46,9 @@ create table if not exists goals (
   user_id integer not null references users(id),
   data text not null
 );
+create index if not exists custom_foods_by_user on custom_foods (user_id);
+create index if not exists recipes_by_user on recipes (user_id);
+create index if not exists goals_by_user on goals (user_id);
 create table if not exists brand_cache (
   ref text primary key,
   data text not null

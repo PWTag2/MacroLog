@@ -1,7 +1,9 @@
 import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { existsSync } from 'node:fs';
 import { Hono } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
 import { Library } from './library.ts';
@@ -10,6 +12,7 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 const env = process.env;
 
 const app = new Hono();
+app.use(secureHeaders({ xFrameOptions: 'DENY', referrerPolicy: 'same-origin' }));
 app.route(
   '/',
   createApp({
@@ -17,6 +20,8 @@ app.route(
     library: Library.load(env.FOODS_FILE || 'data/foods.json.gz'),
     fdcKey: env.FDC_API_KEY,
     allowSignups: env.ALLOW_SIGNUPS === 'true',
+    clientIp: (c) =>
+      (env.CLIENT_IP_HEADER && c.req.header(env.CLIENT_IP_HEADER)) || getConnInfo(c).remote.address || 'unknown',
   }),
 );
 app.use(serveStatic({ root: 'dist' }));
