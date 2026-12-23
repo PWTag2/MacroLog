@@ -141,6 +141,39 @@ describe('packaged foods', () => {
   });
 });
 
+describe('packaged food search', () => {
+  const NUTRIENTS = [1008, 1003, 1005, 1004].map((nutrientId) => ({ nutrientId, unitName: nutrientId === 1008 ? 'KCAL' : 'G', value: 5 }));
+  const hit = (fdcId: number, description: string, foodNutrients = NUTRIENTS) => ({ fdcId, description, brandName: 'QUEST', foodNutrients });
+  let asked: any[];
+  const search = async (reply: (body: any) => unknown[], q: string) => {
+    asked = [];
+    app = createApp({
+      db: await openDb(':memory:'),
+      library,
+      allowSignups: true,
+      fetcher: (async (_: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        asked.push(body);
+        return Response.json({ foods: reply(body) });
+      }) as unknown as typeof fetch,
+    });
+    const call = await signedIn();
+    return (await call('GET', `/search/brands?q=${encodeURIComponent(q)}`)).body.map((g: any) => [g.name, g.incomplete]);
+  };
+
+  it('puts foods with missing numbers last and marks them', async () => {
+    const found = await search(() => [hit(1, 'SODIUM ONLY', []), hit(2, 'NO FAT', NUTRIENTS.slice(0, 3)), hit(3, 'COMPLETE')], 'quest');
+    expect(found).toEqual([['Complete', false], ['Sodium only', true], ['No fat', true]]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('falls back to the closest matches when no food has every word', async () => {
+    const found = await search((b) => (b.requireAllWords ? [] : [hit(1, 'CHIPS'), hit(2, 'COOKIE BAR')]), 'quest protein bar');
+    expect(found.map(([name]: any) => name)).toEqual(['Cookie bar', 'Chips']);
+    expect(asked.map((b) => b.requireAllWords)).toEqual([true, false]);
+  });
+});
+
 describe('package label data', () => {
   const label = (householdServingFullText: string, servingSize: number, servingSizeUnit = 'g') =>
     brandedToFood({ ...PEANUT_BUTTER, householdServingFullText, servingSize, servingSizeUnit });

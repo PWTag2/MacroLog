@@ -16,6 +16,8 @@ export interface Group {
   brand?: string;
   source: 'usda' | 'brand' | 'custom' | 'recipe';
   variants: Variant[];
+  /** The source is missing calories, protein, carbs or fat, so logging it would undercount. */
+  incomplete?: boolean;
 }
 
 interface Indexed extends Group {
@@ -31,7 +33,7 @@ const stem = (word: string) =>
   : word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1)
   : word;
 
-const words = (text: string) => (text.toLowerCase().match(/[a-z0-9%]+/g) ?? []).map(stem);
+export const words = (text: string) => (text.toLowerCase().match(/[a-z0-9%]+/g) ?? []).map(stem);
 
 /** Rarely what someone means when they type a plain food name. */
 const UNUSUAL = /\b(babyfood|baby food|infant formula|alaska native|industrial|imitation|dehydrated|powder|flour|restaurant|fast foods?|navajo|snacks?|candies|glucose reduced|stabilized)\b/i;
